@@ -1,0 +1,49 @@
+# Resolve react_native_pods.rb with node to allow for hoisting
+require Pod::Executable.execute_command('node', ['-p',
+  'require.resolve(
+    "react-native/scripts/react_native_pods.rb",
+    {paths: [process.argv[1]]},
+  )', __dir__]).strip
+
+platform :ios, min_ios_version_supported
+prepare_react_native_project!
+
+linkage = ENV['USE_FRAMEWORKS']
+if linkage != nil
+  Pod::UI.puts "Configuring Pod with #{linkage}ally linked Frameworks".green
+  use_frameworks! :linkage => linkage.to_sym
+end
+
+target 'GorhomStackHeaderReanimated3' do
+  config = use_native_modules!
+
+  use_react_native!(
+    :path => config[:reactNativePath],
+    # An absolute path to your application root.
+    :app_path => "#{Pod::Config.instance.installation_root}/.."
+  )
+
+  post_install do |installer|
+    # https://github.com/facebook/react-native/blob/main/packages/react-native/scripts/react_native_pods.rb#L197-L202
+    react_native_post_install(
+      installer,
+      config[:reactNativePath],
+      :mac_catalyst_enabled => false,
+      # :ccache_enabled => true
+    )
+
+    # Xcode 26.4+ rejects the FMT_STRING consteval checks in the fmt 11.x that
+    # React Native < 0.83.9 bundles, so this project cannot build without it.
+    # Reanimated 3 requires React Native <= 0.81, so upgrading past the fix is
+    # not an option here. Affects only the fmt and RCT-Folly pods.
+    # https://github.com/facebook/react-native/issues/55601
+    installer.pods_project.targets.each do |fmt_target|
+      next unless ['fmt', 'RCT-Folly'].include?(fmt_target.name)
+      fmt_target.build_configurations.each do |fmt_config|
+        fmt_config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] ||= ['$(inherited)']
+        fmt_config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] += ['FMT_USE_CONSTEVAL=0']
+        fmt_config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+      end
+    end
+  end
+end
